@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Super Mario</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #000; font-family: 'Arial Black', sans-serif;
+    touch-action: none; user-select: none;
+  }
+  #game-wrap {
+    position: relative; width: 100vw; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(#5c94fc 0%, #5c94fc 70%, #e09050 70%, #e09050 100%);
+  }
+  canvas {
+    display: block; background: #5c94fc;
+    image-rendering: pixelated; image-rendering: crisp-edges;
+    max-width: 100%; max-height: 100%;
+    box-shadow: 0 0 30px rgba(0,0,0,0.5);
+  }
+  #hud {
+    position: absolute; top: 10px; left: 0; right: 0;
+    display: flex; justify-content: space-around;
+    color: #fff; font-size: clamp(12px, 2.5vw, 20px);
+    text-shadow: 2px 2px 0 #000; pointer-events: none;
+    z-index: 5;
+  }
+  #hud div { padding: 4px 10px; background: rgba(0,0,0,0.3); border-radius: 6px; }
+  #controls {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    display: none; justify-content: space-between;
+    padding: 20px; pointer-events: none; z-index: 10;
+  }
+  .btn {
+    pointer-events: auto;
+    width: clamp(55px, 14vw, 80px); height: clamp(55px, 14vw, 80px);
+    border-radius: 50%; background: rgba(255,255,255,0.25);
+    border: 3px solid rgba(255,255,255,0.6);
+    color: #fff; font-size: clamp(20px, 5vw, 30px); font-weight: bold;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(4px);
+  }
+  .btn:active, .btn.pressed { background: rgba(255,255,255,0.5); }
+  .left-group { display: flex; gap: 15px; }
+  .right-group { display: flex; gap: 15px; }
+  #overlay {
+    position: absolute; inset: 0; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.75); color: #fff; z-index: 20;
+    text-align: center; padding: 20px;
+  }
+  #overlay h1 { font-size: clamp(28px, 7vw, 56px); color: #ffd700; margin-bottom: 20px; text-shadow: 3px 3px 0 #c00; }
+  #overlay h2 { font-size: clamp(20px, 5vw, 36px); color: #fff; margin-bottom: 15px; }
+  #overlay p { font-size: clamp(14px, 3vw, 20px); margin-bottom: 15px; }
+  #overlay button {
+    margin-top: 20px; padding: 12px 30px; font-size: clamp(16px, 4vw, 22px);
+    background: #e52521; color: #fff; border: 3px solid #fff;
+    border-radius: 10px; cursor: pointer; font-weight: bold;
+    box-shadow: 0 4px 0 #8b0000;
+  }
+  #overlay button:active { transform: translateY(2px); box-shadow: 0 2px 0 #8b0000; }
+  @media (pointer: coarse), (max-width: 900px) {
+    #controls { display: flex; }
+  }
+</style>
+</head>
+<body>
+<div id="game-wrap">
+  <canvas id="game"></canvas>
+  <div id="hud">
+    <div id="level">WORLD 1-1</div>
+    <div id="score">SCORE 0</div>
+    <div id="coins">🪙 0</div>
+    <div id="lives">❤ 3</div>
+  </div>
+  <div id="controls">
+    <div class="left-group">
+      <div class="btn" data-key="left">◀</div>
+      <div class="btn" data-key="right">▶</div>
+    </div>
+    <div class="right-group">
+      <div class="btn" data-key="jump">⤒</div>
+    </div>
+  </div>
+  <div id="overlay">
+    <h1>SUPER MARIO</h1>
+    <p>🎮 Стрелки / A,D — движение</p>
+    <p>🦘 Пробел / W / ▲ — прыжок</p>
+    <p>📱 На мобильных — кнопки внизу</p>
+    <p style="margin-top:10px;color:#ffd700">3 уровня. Доберись до флага в каждом!</p>
+    <button id="startBtn">ИГРАТЬ</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const scoreEl = document.getElementById('score');
+  const coinsEl = document.getElementById('coins');
+  const livesEl = document.getElementById('lives');
+  const levelEl = document.getElementById('level');
+
+  const VW = 800, VH = 450;
+  const TILE = 32;
+
+  function resize() {
+    const ratio = VW / VH;
+    let w = window.innerWidth, h = window.innerHeight;
+    if (w / h > ratio) w = h * ratio; else h = w / ratio;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = VW;
+    canvas.height = VH;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ============ УРОВНИ ============
+  // G=земля, B=кирпич, ?=блок-вопрос, C=монета, E=враг, F=флаг, P=труба(верх-лево), p=труба(верх-право), T=труба(тело)
+  const levels = [
+    // Уровень 1 — обучение, простой
+    [
+      "................................................................................................F",
+      "................................................................................................|",
+      "................................................................................................|",
+      "...............................................................C.C.C............................|",
+      "............................C.C.C............................BBBBB..............................|",
+      ".........................?......................................................................|",
+      "................................................................................................|",
+      "....................C..............E................E...........................................|",
+      "BBBBBB..BBBB..........................................................BBBBB....................|",
+      ".........................................................C.C.C..................................|",
+      ".......................................E........................................................|",
+      "..............................BBBB..............................................................|",
+      "..........E..........................................E..........................................|",
+      "GGGGGGGGGGGGGGGGG....GGGGGGGGGGGGGGGGGGGG....GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+      "GGGGGGGGGGGGGGGGG....GGGGGGGGGGGGGGGGGGGG....GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+    ],
+    // Уровень 2 — больше пропастей и врагов
+    [
+      "................................................................................................................F",
+      "................................................................................................................|",
+      "................................................................................................................|",
+      "..............................................................C.C.C.C.........................................|",
+      "..........................C.C.C................................BBBBBBB.........................................|",
+      ".......................?................?.................................................................|",
+      "................................................................................................................|",
+      "..............E..........C..........E...........E..............E..............................................|",
+      "BBBBB..BBBB.........................................BBBBB...........................BBBBB....................|",
+      "..........................................C.C.C.........................C.C.C.................................|",
+      ".......................E..............................E........................E...............................|",
+      "................BBBB..................BBBB.....................BBBB.....................BBBB...................|",
+      "..........E...................E..................E...................E...................E.....................|",
+      "GGGGGGGGGGG....GGGGGGGG....GGGGGGGGGG....GGGGGGGG....GGGGGGGGGG....GGGGGGGG....GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+      "GGGGGGGGGGG....GGGGGGGG....GGGGGGGGGG....GGGGGGGG....GGGGGGGGGG....GGGGGGGG....GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG",
+    ],
+    // Уровень 3 — сложный, высокие прыжки
+    [
+      "........................................................................................................................F",
+      "........................................................................................................................|",
+      "........................................................................................................................|",
+      "............................................................C.C.C.C.C.................................................|",
+      "...........................C.C.C...........................BBBBBBBBB....................................................|",
+      ".......................?................?...............?..............................................................|",
+      "........................................................................................................................|",
+      "..........E..........C..........E...........E..............E..........E...........E...................................|",
+      "BBBB..BBBB..................................BBBB..................................BBBB................................|",
+      "................................C.C.C........................C.C.C........................C.C.C.........................|",
+      "................E........................E........................E........................E............................|",
+      "..........BBBB..............BBBB..............BBBB..............BBBB..............BBBB..............BBBB..............|",
+      "....E..............E..............E..............E..............E..............E..............E..............E..........|",
+      "GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGGGGGGGGG",
+      "GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGG..GGGGGGGGGGGGGG",
+    ],
+  ];
+
+  let currentLevel = 0;
+  let tiles = [];
+  let coins = [];
+  let enemies = [];
+  let particles = [];
+  let flag = null;
+  let player, camera, score, coinCount, lives, gameState;
+
+  function buildLevel(idx) {
+    const data = levels[idx];
+    const ROWS = data.length;
+    const COLS = data[0].length;
+    tiles = []; coins = []; enemies = []; particles = []; flag = null;
+    for (let r = 0; r < ROWS; r++) {
+      tiles[r] = [];
+      for (let c = 0; c < COLS; c++) {
+        const ch = data[r][c];
+        let t = 0;
+        if (ch === 'G') t = 1;
+        else if (ch === 'B') t = 2;
+        else if (ch === '?') t = 3;
+        else if (ch === 'C') { coins.push({x: c*TILE+8, y: r*TILE+8, w:16, h:16, taken:false, t:Math.random()*Math.PI*2}); }
+        else if (ch === 'E') { enemies.push({x:c*TILE, y:r*TILE-2, w:30, h:30, vx:-1, vy:0, alive:true, squish:0}); }
+        else if (ch === 'F') { flag = {x: c*TILE+10, y: r*TILE, w:4, h: (ROWS-r-2)*TILE}; }
+        tiles[r][c] = t;
+      }
+    }
+  }
+
+  function getLevelSize() {
+    const data = levels[currentLevel];
+    return { ROWS: data.length, COLS: data[0].length, W: data[0].length * TILE, H: data.length * TILE };
+  }
+
+  function resetPlayer() {
+    player = {
+      x: 50, y: 300, w: 26, h: 32,
+      vx: 0, vy: 0, onGround: false,
+      facing: 1, anim: 0, alive: true, invuln: 0,
+      win: false
+    };
+  }
+
+  function startGame() {
+    score = 0; coinCount = 0; lives = 3;
+    currentLevel = 0;
+    loadLevel();
+    gameState = 'play';
+    overlay.style.display = 'none';
+    updateHUD();
+  }
+
+  function loadLevel() {
+    buildLevel(currentLevel);
+    resetPlayer();
+    camera = {x: 0, y: 0};
+    levelEl.textContent = 'WORLD 1-' + (currentLevel + 1);
+  }
+
+  function nextLevel() {
+    currentLevel++;
+    if (currentLevel >= levels.length) {
+      showEnd('🏆 ПОБЕДА! 🏆', true);
+    } else {
+      loadLevel();
+      gameState = 'play';
+      overlay.style.display = 'none';
+    }
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = 'SCORE ' + score;
+    coinsEl.textContent = '🪙 ' + coinCount;
+    livesEl.textContent = '❤ ' + lives;
+  }
+
+  // Ввод
+  const keys = {};
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+  });
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+  document.querySelectorAll('.btn').forEach(btn => {
+    const k = btn.dataset.key;
+    const press = e => { e.preventDefault(); keys[k] = true; btn.classList.add('pressed'); };
+    const release = e => { e.preventDefault(); keys[k] = false; btn.classList.remove('pressed'); };
+    btn.addEventListener('touchstart', press, {passive:false});
+    btn.addEventListener('touchend', release);
+    btn.addEventListener('touchcancel', release);
+    btn.addEventListener('mousedown', press);
+    btn.addEventListener('mouseup', release);
+    btn.addEventListener('mouseleave', release);
+  });
+
+  function bindStart() {
+    const b = document.getElementById('startBtn');
+    if (!b) return;
+    b.addEventListener('click', () => {
+      if (gameState === 'levelComplete') nextLevel();
+      else startGame();
+    });
+    b.addEventListener('touchstart', e => {
+      e.preventDefault();
+      if (gameState === 'levelComplete') nextLevel();
+      else startGame();
+    });
+  }
+  startBtn.addEventListener('click', startGame);
+  startBtn.addEventListener('touchstart', e => { e.preventDefault(); startGame(); });
+
+  // Коллизии
+  function isSolid(px, py) {
+    const size = getLevelSize();
+    const c = Math.floor(px / TILE), r = Math.floor(py / TILE);
+    if (r < 0 || r >= size.ROWS || c < 0 || c >= size.COLS) return false;
+    const t = tiles[r][c];
+    return t === 1 || t === 2 || t === 3;
+  }
+
+  function moveEntity(e, dx, dy) {
+    e.x += dx;
+    if (dx !== 0) {
+      const left = e.x, right = e.x + e.w;
+      const top = e.y + 2, bottom = e.y + e.h - 2;
+      if (dx > 0 && (isSolid(right, top) || isSolid(right, bottom))) {
+        e.x = Math.floor(right / TILE) * TILE - e.w;
+        e.vx = 0;
+        if (e.blockHit) e.blockHit('right');
+      } else if (dx < 0 && (isSolid(left, top) || isSolid(left, bottom))) {
+        e.x = Math.floor(left / TILE) * TILE + TILE;
+        e.vx = 0;
+        if (e.blockHit) e.blockHit('left');
+      }
+    }
+    e.y += dy;
+    e.onGround = false;
+    if (dy !== 0) {
+      const left = e.x + 2, right = e.x + e.w - 2;
+      const top = e.y, bottom = e.y + e.h;
+      if (dy > 0 && (isSolid(left, bottom) || isSolid(right, bottom))) {
+        e.y = Math.floor(bottom / TILE) * TILE - e.h;
+        e.vy = 0;
+        e.onGround = true;
+      } else if (dy < 0 && (isSolid(left, top) || isSolid(right, top))) {
+        e.y = Math.floor(top / TILE) * TILE + TILE;
+        e.vy = 0;
+        if (e.blockHit) e.blockHit('top');
+      }
+    }
+  }
+
+  function bumpBlock(r, c) {
+    const size = getLevelSize();
+    if (r < 0 || r >= size.ROWS || c < 0 || c >= size.COLS) return;
+    const t = tiles[r][c];
+    if (t === 3) {
+      tiles[r][c] = 2;
+      score += 200;
+      coinCount++;
+      particles.push({x: c*TILE+TILE/2, y: r*TILE-10, vy:-4, life:30, type:'coin'});
+      updateHUD();
+    }
+  }
+
+  function update() {
+    if (gameState !== 'play') return;
+
+    const left = keys['ArrowLeft'] || keys['KeyA'] || keys['left'];
+    const right = keys['ArrowRight'] || keys['KeyD'] || keys['right'];
+    const jump = keys['Space'] || keys['ArrowUp'] || keys['KeyW'] || keys['jump'];
+
+    const accel = 0.5, maxSpeed = 4.5, friction = 0.82;
+    if (left)  { player.vx -= accel; player.facing = -1; }
+    if (right) { player.vx += accel; player.facing = 1; }
+    if (!left && !right) player.vx *= friction;
+    player.vx = Math.max(-maxSpeed, Math.min(maxSpeed, player.vx));
+
+    // УСИЛЕННЫЙ прыжок: -13.5 вместо -10.5
+    if (jump && player.onGround) {
+      player.vy = -13.5;
+      player.onGround = false;
+    }
+    if (!jump && player.vy < -5) player.vy = -5;
+
+    player.vy += 0.5;
+    if (player.vy > 14) player.vy = 14;
+
+    player.blockHit = (side) => {
+      if (side === 'top') {
+        const r = Math.floor(player.y / TILE);
+        const c1 = Math.floor((player.x+2) / TILE);
+        const c2 = Math.floor((player.x+player.w-2) / TILE);
+        bumpBlock(r, c1); bumpBlock(r, c2);
+      }
+    };
+
+    moveEntity(player, player.vx, 0);
+    moveEntity(player, 0, player.vy);
+
+    if (player.vx !== 0 && player.onGround) player.anim += 0.25;
+    if (player.invuln > 0) player.invuln--;
+
+    const size = getLevelSize();
+    if (player.y > size.H + 100) playerDie();
+
+    coins.forEach(co => {
+      if (co.taken) return;
+      co.t += 0.15;
+      if (player.x < co.x + co.w && player.x + player.w > co.x &&
+          player.y < co.y + co.h && player.y + player.h > co.y) {
+        co.taken = true;
+        coinCount++; score += 100;
+        updateHUD();
+      }
+    });
+
+    enemies.forEach(en => {
+      if (!en.alive) {
+        if (en.squish > 0) en.squish--;
+        return;
+      }
+      en.vy += 0.5;
+      if (en.vy > 12) en.vy = 12;
+      en.blockHit = () => { en.vx = -en.vx; };
+      moveEntity(en, en.vx, 0);
+      moveEntity(en, 0, en.vy);
+      const footX = en.vx > 0 ? en.x + en.w + 2 : en.x - 2;
+      const footY = en.y + en.h + 2;
+      if (en.onGround && !isSolid(footX, footY)) en.vx = -en.vx;
+
+      if (player.alive && player.invuln === 0 &&
+          player.x < en.x + en.w && player.x + player.w > en.x &&
+          player.y < en.y + en.h && player.y + player.h > en.y) {
+        if (player.vy > 0 && player.y + player.h - en.y < 16) {
+          en.alive = false;
+          en.squish = 20;
+          player.vy = -8;
+          score += 200;
+          updateHUD();
+        } else {
+          playerDie();
+        }
+      }
+    });
+
+    particles.forEach(p => {
+      p.y += p.vy; p.vy += 0.3; p.life--;
+    });
+    particles = particles.filter(p => p.life > 0);
+
+    if (flag && player.x + player.w > flag.x && player.x < flag.x + flag.w + 20 &&
+        player.y + player.h > flag.y && !player.win) {
+      player.win = true;
+      score += 1000;
+      updateHUD();
+      gameState = 'levelComplete';
+      const isLast = currentLevel >= levels.length - 1;
+      setTimeout(() => {
+        showLevelComplete(isLast);
+      }, 600);
+    }
+
+    camera.x = player.x - VW / 2 + player.w / 2;
+    camera.x = Math.max(0, Math.min(size.W - VW, camera.x));
+  }
+
+  function playerDie() {
+    if (!player.alive) return;
+    player.alive = false;
+    player.vy = -10;
+    lives--;
+    updateHUD();
+    setTimeout(() => {
+      if (lives <= 0) showEnd('GAME OVER 💀', false);
+      else { resetPlayer(); }
+    }, 1200);
+  }
+
+  function showLevelComplete(isLast) {
+    const nextLvl = currentLevel + 2;
+    overlay.innerHTML = `
+      <h1>🎉 LEVEL COMPLETE!</h1>
+      <h2>World 1-${currentLevel + 1} пройден</h2>
+      <p>Счёт: ${score}</p>
+      <p>Монет: ${coinCount}</p>
+      ${isLast ? '<p style="color:#ffd700">Ты прошёл все уровни!</p>' : `<p>Следующий: World 1-${nextLvl}</p>`}
+      <button id="startBtn">${isLast ? 'ФИНАЛ' : 'СЛЕДУЮЩИЙ УРОВЕНЬ ▶'}</button>
+    `;
+    overlay.style.display = 'flex';
+    bindStart();
+  }
+
+  function showEnd(msg, isWin) {
+    gameState = 'end';
+    overlay.innerHTML = `
+      <h1>${msg}</h1>
+      <p>Счёт: ${score}</p>
+      <p>Монет: ${coinCount}</p>
+      <p>Пройдено уровней: ${currentLevel + (isWin ? 1 : 0)} из ${levels.length}</p>
+      <button id="startBtn">ЗАНОВО</button>
+    `;
+    overlay.style.display = 'flex';
+    bindStart();
+  }
+
+  // Рендер
+  function drawTile(t, x, y) {
+    if (t === 1) {
+      ctx.fillStyle = '#c84c0c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#e09050';
+      ctx.fillRect(x+2, y+2, TILE-4, 6);
+      ctx.fillStyle = '#8b2500';
+      ctx.fillRect(x, y+TILE-4, TILE, 4);
+      ctx.fillRect(x+6, y+12, 4, 4);
+      ctx.fillRect(x+20, y+18, 4, 4);
+    } else if (t === 2) {
+      ctx.fillStyle = '#c84c0c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x, y, TILE, 2);
+      ctx.fillRect(x, y+TILE-2, TILE, 2);
+      ctx.fillRect(x, y, 2, TILE);
+      ctx.fillRect(x+TILE-2, y, 2, TILE);
+      ctx.fillRect(x+TILE/2-1, y, 2, TILE);
+      ctx.fillRect(x, y+TILE/2-1, TILE, 2);
+    } else if (t === 3) {
+      ctx.fillStyle = '#fcbc3c';
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x, y, TILE, 2);
+      ctx.fillRect(x, y+TILE-2, TILE, 2);
+      ctx.fillRect(x, y, 2, TILE);
+      ctx.fillRect(x+TILE-2, y, 2, TILE);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 22px Arial';
+      ctx.fillText('?', x+10, y+24);
+    }
+  }
+
+  function drawPlayer() {
+    if (!player.alive && player.y > getLevelSize().H) return;
+    const x = player.x - camera.x, y = player.y;
+    if (player.invuln > 0 && Math.floor(player.invuln/4) % 2 === 0) return;
+
+    ctx.save();
+    if (player.facing === -1) {
+      ctx.translate(x + player.w, y);
+      ctx.scale(-1, 1);
+    } else {
+      ctx.translate(x, y);
+    }
+    ctx.fillStyle = '#e52521';
+    ctx.fillRect(4, 0, 18, 8);
+    ctx.fillRect(2, 4, 22, 4);
+    ctx.fillStyle = '#fcbc8c';
+    ctx.fillRect(4, 8, 18, 10);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(16, 10, 3, 4);
+    ctx.fillRect(12, 15, 8, 2);
+    ctx.fillStyle = '#1560c0';
+    ctx.fillRect(2, 18, 22, 10);
+    ctx.fillStyle = '#e52521';
+    ctx.fillRect(0, 18, 4, 8);
+    ctx.fillRect(22, 18, 4, 8);
+    ctx.fillStyle = '#ffd700';
+    ctx.fillRect(8, 22, 2, 2);
+    ctx.fillRect(16, 22, 2, 2);
+    ctx.fillStyle = '#6b3410';
+    const walk = player.onGround && Math.abs(player.vx) > 0.5 ? Math.floor(player.anim) % 2 : 0;
+    if (!player.onGround) {
+      ctx.fillRect(2, 28, 10, 4);
+      ctx.fillRect(14, 28, 10, 4);
+    } else if (walk === 0) {
+      ctx.fillRect(2, 28, 10, 4);
+      ctx.fillRect(14, 28, 10, 4);
+    } else {
+      ctx.fillRect(0, 28, 10, 4);
+      ctx.fillRect(16, 28, 10, 4);
+    }
+    ctx.restore();
+  }
+
+  function drawEnemy(en) {
+    const x = en.x - camera.x, y = en.y;
+    if (!en.alive) {
+      if (en.squish > 0) {
+        ctx.fillStyle = '#8b4513';
+        ctx.fillRect(x, y + en.h - 8, en.w, 8);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(x+6, y+en.h-6, 3, 2);
+        ctx.fillRect(x+en.w-9, y+en.h-6, 3, 2);
+      }
+      return;
+    }
+    ctx.fillStyle = '#8b4513';
+    ctx.fillRect(x+2, y+4, en.w-4, en.h-8);
+    ctx.fillRect(x, y+10, en.w, en.h-14);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x+6, y+10, 6, 6);
+    ctx.fillRect(x+en.w-12, y+10, 6, 6);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x+8, y+12, 3, 4);
+    ctx.fillRect(x+en.w-10, y+12, 3, 4);
+    ctx.fillRect(x+5, y+8, 8, 2);
+    ctx.fillRect(x+en.w-13, y+8, 8, 2);
+    ctx.fillRect(x+2, y+en.h-6, 10, 6);
+    ctx.fillRect(x+en.w-12, y+en.h-6, 10, 6);
+  }
+
+  function drawCoin(co) {
+    if (co.taken) return;
+    const x = co.x - camera.x, y = co.y;
+    const wobble = Math.abs(Math.sin(co.t)) * 8 + 4;
+    ctx.fillStyle = '#ffd700';
+    ctx.fillRect(x + (16-wobble)/2, y, wobble, 16);
+    ctx.fillStyle = '#ffed4e';
+    ctx.fillRect(x + (16-wobble)/2 + 2, y+2, Math.max(1, wobble-4), 12);
+    ctx.fillStyle = '#b8860b';
+    ctx.fillRect(x + (16-wobble)/2, y, wobble, 2);
+    ctx.fillRect(x + (16-wobble)/2, y+14, wobble, 2);
+  }
+
+  function drawFlag() {
+    if (!flag) return;
+    const x = flag.x - camera.x, y = flag.y;
+    ctx.fillStyle = '#aaa';
+    ctx.fillRect(x, y, flag.w, flag.h);
+    ctx.fillStyle = '#ffd700';
+    ctx.beginPath();
+    ctx.arc(x+2, y-4, 6, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#00a800';
+    ctx.beginPath();
+    ctx.moveTo(x+flag.w, y+10);
+    ctx.lineTo(x+flag.w+30, y+20);
+    ctx.lineTo(x+flag.w, y+30);
+    ctx.fill();
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = '#fff';
+    const clouds = [[100, 60], [400, 40], [700, 80], [1100, 50], [1500, 70], [1900, 45], [2300, 65], [2700, 55], [3100, 75]];
+    clouds.forEach(([cx, cy]) => {
+      const x = cx - camera.x * 0.5;
+      if (x < -100 || x > VW + 100) return;
+      ctx.beginPath();
+      ctx.arc(x, cy, 18, 0, Math.PI*2);
+      ctx.arc(x+20, cy-5, 22, 0, Math.PI*2);
+      ctx.arc(x+40, cy, 18, 0, Math.PI*2);
+      ctx.fill();
+    });
+    ctx.fillStyle = '#00a800';
+    const hills = [[200, 380, 120], [900, 380, 160], [1700, 380, 140], [2400, 380, 180], [3200, 380, 150]];
+    hills.forEach(([hx, hy, hr]) => {
+      const x = hx - camera.x * 0.7;
+      if (x < -hr || x > VW + hr) return;
+      ctx.beginPath();
+      ctx.arc(x, hy, hr, Math.PI, 0);
+      ctx.fill();
+    });
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, VW, VH);
+    ctx.fillStyle = '#5c94fc';
+    ctx.fillRect(0, 0, VW, VH);
+
+    drawBackground();
+
+    const size = getLevelSize();
+    const startC = Math.max(0, Math.floor(camera.x / TILE) - 1);
+    const endC = Math.min(size.COLS, Math.ceil((camera.x + VW) / TILE) + 1);
+    for (let r = 0; r < size.ROWS; r++) {
+      for (let c = startC; c < endC; c++) {
+        const t = tiles[r][c];
+        if (t) drawTile(t, c*TILE - camera.x, r*TILE);
+      }
+    }
+
+    coins.forEach(drawCoin);
+    enemies.forEach(drawEnemy);
+    drawFlag();
+    drawPlayer();
+
+    particles.forEach(p => {
+      if (p.type === 'coin') {
+        const x = p.x - camera.x;
+        ctx.fillStyle = '#ffd700';
+        ctx.fillRect(x-6, p.y, 12, 12);
+        ctx.fillStyle = '#ffed4e';
+        ctx.fillRect(x-4, p.y+2, 8, 8);
+      }
+    });
+  }
+
+  let last = 0;
+  function loop(ts) {
+    const dt = ts - last;
+    last = ts;
+    if (dt < 100) update();
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  buildLevel(0);
+  resetPlayer();
+  camera = {x: 0, y: 0};
+  gameState = 'menu';
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
